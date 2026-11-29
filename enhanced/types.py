@@ -77,3 +77,4 @@ class SafetyAssessment:
     safety_margin_m: Optional[float] = None
     decision: str = "SAFE"
     object_id: Optional[int] = None
+    distance_m: Optional[float] = None

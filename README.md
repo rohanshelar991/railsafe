@@ -10,6 +10,7 @@ RailSafe is a local, software-only research prototype for front-camera railway v
 - [Current baseline and attribution](#current-baseline-and-attribution)
 - [Quick start](#quick-start)
 - [Integrated implementation status](#integrated-implementation-status)
+- [Operational workflow](#operational-workflow)
 - [How the system works](#how-the-system-works)
 - [Models and inputs](#models-and-inputs)
 - [Estimation and risk](#estimation-and-risk)
@@ -100,6 +101,14 @@ For the OpenCV runner with direct keyboard control:
 ```
 
 Keyboard controls in the OpenCV runner: Up = accelerate/start, Down = service deceleration, Space = emergency stop, R = reset, Q or Esc = quit. The dashboard provides matching buttons.
+
+## Operational workflow
+
+The dashboard supports repository footage, uploaded files, and selectable webcam indices. Source changes rewind the simulation and start a fresh evidence session. Uploaded files receive server-generated names so client paths are never trusted and files do not overwrite one another. Detector confidence and playback refresh can be adjusted from the sidebar; source time steps use reported video frame rate, with a 30 FPS fallback when metadata is invalid.
+
+Each session writes an isolated detailed detection CSV under `outputs/logs/`. The dashboard can download that log and a compact frame-level summary, and shows each detection's class, confidence, track status, temporal confirmation, distance estimate, and trajectory. Pipeline stage timings and segmentation/detector errors are shown beside risk to distinguish a quiet scene from unavailable perception. YAML configuration is checked at load time for required sections, valid confidence/speed/braking values, and ordered TTC thresholds.
+
+These changes improve repeatability and auditability for local research. Production railway use still requires calibrated sensors, labelled validation data, fault handling, cybersecurity controls, change management, and certification under the applicable railway safety process; this repository does not provide those assurances.
 
 ## Integrated implementation status
 

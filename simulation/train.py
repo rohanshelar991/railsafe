@@ -50,10 +50,15 @@ class TrainSimulator:
     def accelerate(self, dt_s: float = 1.0) -> None:
         if self.brake_active:
             return
-        delta = float(self.config["acceleration_mps2"]) * dt_s * 3.6
-        self.speed_kmh = min(float(self.config["max_speed_kmh"]), self.speed_kmh + delta)
-        self.acceleration_mps2 = float(self.config["acceleration_mps2"])
-        self.state = TrainState.ACCELERATING if self.speed_kmh > 0 else TrainState.STOPPED
+        previous_speed = self.speed_kmh
+        delta = float(self.config["acceleration_mps2"]) * max(0.0, dt_s) * 3.6
+        self.speed_kmh = min(float(self.config["max_speed_kmh"]), previous_speed + delta)
+        if self.speed_kmh > previous_speed:
+            self.acceleration_mps2 = float(self.config["acceleration_mps2"])
+            self.state = TrainState.ACCELERATING
+        else:
+            self.acceleration_mps2 = 0.0
+            self.state = TrainState.MOVING if self.speed_kmh > 0 else TrainState.STOPPED
 
     def decelerate(self, dt_s: float = 1.0, emergency: bool = False) -> None:
         rate = float(self.config["emergency_brake_mps2"] if emergency else self.config["service_brake_mps2"])

@@ -58,7 +58,7 @@ class RailSafetyPipeline:
         self.trajectory.reset()
         self.detector.reset()
 
-    def process(self, frame: np.ndarray, dt_s: float = 1 / 30) -> FrameResult:
+    def process(self, frame: np.ndarray, dt_s: float = 1 / 30, auto_brake: bool = True) -> FrameResult:
         started = time.perf_counter()
         self.elapsed_s += max(0.0, dt_s)
         self.frame_index += 1
@@ -113,7 +113,9 @@ class RailSafetyPipeline:
             )
         else:
             assessment = self.safety.assess(None, self.train.speed_kmh)
-        self.train.update(assessment.risk, dt_s)
+        # Keep risk reporting active on every source, but allow the dashboard to
+        # scope automatic train actuation to a specific demo clip.
+        self.train.update(assessment.risk if auto_brake else RiskLevel.SAFE, dt_s)
         safety_ms = (time.perf_counter() - safety_started) * 1000
         latency_ms = (time.perf_counter() - started) * 1000
         return FrameResult(

@@ -67,7 +67,7 @@ risk:
 
 train:
   initial_speed_kmh: 0.0
-  max_speed_kmh: 80.0
+  max_speed_kmh: 30.0
   acceleration_mps2: 0.8
   service_brake_mps2: 1.2
   emergency_brake_mps2: 2.5

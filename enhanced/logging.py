@@ -34,7 +34,10 @@ class SafetyCSVLogger:
             if self.new_file:
                 writer.writeheader()
                 self.new_file = False
-            for detection in rows:
+            for index, detection in enumerate(rows):
+                assessment = result.assessment
+                if detection is not None and index < len(result.assessments):
+                    assessment = result.assessments[index]
                 writer.writerow({
                     "timestamp_utc": datetime.now(timezone.utc).isoformat(),
                     "timestamp": result.detections[0].timestamp_s if result.detections else None,
@@ -51,16 +54,16 @@ class SafetyCSVLogger:
                     "trajectory_status": detection.trajectory_status.value if detection else None,
                     "estimated_velocity_px_s": detection.estimated_velocity_px_s if detection else None,
                     "estimated_approach_rate_mps": detection.estimated_approach_rate_mps if detection else None,
-                    "estimated_distance_m": detection.estimated_distance_m if detection else None,
+                    "estimated_distance_m": assessment.distance_m if assessment.distance_m is not None else (detection.estimated_distance_m if detection else None),
                     "train_speed_mps": round(speed_kmh / 3.6, 3),
                     "train_speed_kmh": speed_kmh,
-                    "ttc_s": result.assessment.ttc_s,
-                    "reaction_distance_m": result.assessment.reaction_distance_m,
-                    "braking_distance_m": result.assessment.braking_distance_m,
-                    "stopping_distance_m": result.assessment.stopping_distance_m,
-                    "safety_margin_m": result.assessment.safety_margin_m,
-                    "risk": result.assessment.risk.value,
-                    "decision": result.assessment.decision,
+                    "ttc_s": assessment.ttc_s,
+                    "reaction_distance_m": assessment.reaction_distance_m,
+                    "braking_distance_m": assessment.braking_distance_m,
+                    "stopping_distance_m": assessment.stopping_distance_m,
+                    "safety_margin_m": assessment.safety_margin_m,
+                    "risk": assessment.risk.value,
+                    "decision": assessment.decision,
                     "train_state": result.train_state,
                     "braking": braking,
                     "braking_triggered": braking,

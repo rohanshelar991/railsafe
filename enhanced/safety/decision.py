@@ -16,27 +16,37 @@ class SafetyDecisionEngine:
     def assess(self, detection: Detection | None, speed_kmh: float) -> SafetyAssessment:
         if detection is None:
             return SafetyAssessment(RiskLevel.SAFE, None, "No eligible obstacle detected")
-        if detection.track_status == TrackStatus.OFF_TRACK:
-            return SafetyAssessment(RiskLevel.LOW, None, "Obstacle is outside the estimated track region", object_id=detection.track_id)
-        if detection.track_status == TrackStatus.PARTIALLY_ON_TRACK:
-            return SafetyAssessment(
-                RiskLevel.CAUTION, None,
-                "Obstacle partially overlaps the estimated track region; automatic braking is withheld",
-                decision="MONITOR", object_id=detection.track_id,
-            )
-        if detection.temporal_status != TemporalStatus.CONFIRMED:
-            return SafetyAssessment(RiskLevel.CAUTION, None, "On-track candidate awaits temporal confirmation", object_id=detection.track_id)
+        distance_m = detection.estimated_distance_m
+        ttc_s = self.risk.ttc(distance_m, speed_kmh)
         metrics = TrainPhysics.stopping_metrics(
             speed_kmh=speed_kmh,
             emergency_deceleration_mps2=float(self.train_config["emergency_brake_mps2"]),
             reaction_time_s=float(self.train_config["reaction_time_s"]),
-            obstacle_distance_m=detection.estimated_distance_m,
+            obstacle_distance_m=distance_m,
         )
-        ttc_s = self.risk.ttc(detection.estimated_distance_m, speed_kmh)
-        if detection.estimated_distance_m is None:
+        metric_values = {
+            "ttc_s": ttc_s,
+            "braking_distance_m": metrics.braking_distance_m,
+            "reaction_distance_m": metrics.reaction_distance_m,
+            "stopping_distance_m": metrics.stopping_distance_m,
+            "safety_margin_m": metrics.safety_margin_m,
+            "distance_m": distance_m,
+            "object_id": detection.track_id,
+        }
+        if detection.track_status == TrackStatus.OFF_TRACK:
+            return SafetyAssessment(risk=RiskLevel.LOW, reason="Obstacle is outside the estimated track region", **metric_values)
+        if detection.track_status == TrackStatus.PARTIALLY_ON_TRACK:
+            return SafetyAssessment(
+                risk=RiskLevel.CAUTION,
+                reason="Obstacle partially overlaps the estimated track region; automatic braking is withheld",
+                decision="MONITOR", **metric_values,
+            )
+        if detection.temporal_status != TemporalStatus.CONFIRMED:
+            return SafetyAssessment(risk=RiskLevel.CAUTION, reason="On-track candidate awaits temporal confirmation", **metric_values)
+        if distance_m is None:
             return SafetyAssessment(
                 RiskLevel.CAUTION, None, "Confirmed on-track obstacle lacks a valid distance estimate",
-                decision="CAUTION", object_id=detection.track_id,
+                decision="CAUTION", **{k: v for k, v in metric_values.items() if k != "ttc_s"},
             )
         if detection.trajectory_status == TrajectoryStatus.MOVING_AWAY:
             return SafetyAssessment(
@@ -45,11 +55,16 @@ class SafetyDecisionEngine:
                 reaction_distance_m=metrics.reaction_distance_m,
                 stopping_distance_m=metrics.stopping_distance_m,
                 safety_margin_m=metrics.safety_margin_m,
-                decision="MONITOR", object_id=detection.track_id,
+                decision="MONITOR", object_id=detection.track_id, distance_m=detection.estimated_distance_m,
             )
         margin = metrics.safety_margin_m
-        if (ttc_s is not None and ttc_s < float(self.config["critical_ttc_s"])) or (margin is not None and margin < float(self.config["critical_margin_m"])):
-            risk, decision, reason = RiskLevel.CRITICAL, "EMERGENCY_BRAKING", "Confirmed on-track obstacle has critical estimated TTC or negative stopping margin"
+        # Start the virtual emergency stop while there is still a configurable
+        # buffer beyond the calculated stopping distance. Waiting for a
+        # negative margin models a brake command after the train can no longer
+        # stop within the estimated obstacle distance.
+        emergency_margin = float(self.config.get("warning_margin_m", self.config["critical_margin_m"]))
+        if (ttc_s is not None and ttc_s < float(self.config["critical_ttc_s"])) or (margin is not None and margin < emergency_margin):
+            risk, decision, reason = RiskLevel.CRITICAL, "EMERGENCY_BRAKING", "Confirmed on-track obstacle is within the configured emergency stopping buffer"
         elif (ttc_s is not None and ttc_s < float(self.config["high_ttc_s"])) or (margin is not None and margin < float(self.config["warning_margin_m"])):
             risk, decision, reason = RiskLevel.HIGH, "WARNING", "Confirmed on-track obstacle has high estimated collision risk"
         elif (ttc_s is not None and ttc_s < float(self.config["warning_ttc_s"])) or (margin is not None and margin < float(self.config["caution_margin_m"])):
@@ -60,4 +75,5 @@ class SafetyDecisionEngine:
             risk=risk, ttc_s=ttc_s, reason=reason, braking_distance_m=metrics.braking_distance_m,
             reaction_distance_m=metrics.reaction_distance_m, stopping_distance_m=metrics.stopping_distance_m,
             safety_margin_m=metrics.safety_margin_m, decision=decision, object_id=detection.track_id,
+            distance_m=detection.estimated_distance_m,
         )
