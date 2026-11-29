@@ -64,6 +64,8 @@ class Detection:
     trajectory_status: TrajectoryStatus = TrajectoryStatus.UNCERTAIN
     timestamp_s: Optional[float] = None
     frame_index: Optional[int] = None
+    predicted_center: Optional[tuple[int, int]] = None
+    corridor_entry_s: Optional[float] = None
 
 
 @dataclass
@@ -78,3 +80,4 @@ class SafetyAssessment:
     decision: str = "SAFE"
     object_id: Optional[int] = None
     distance_m: Optional[float] = None
+    ttc_method: Optional[str] = None

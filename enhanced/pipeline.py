@@ -17,6 +17,22 @@ from enhanced.types import Detection, RiskLevel, SafetyAssessment, TrackStatus
 from simulation import TrainSimulator
 
 
+def predict_corridor_entry(
+    center: tuple[int, int], velocity_px_s: tuple[float, float], mask: np.ndarray,
+    horizon_s: float = 2.0, step_s: float = 0.25,
+) -> tuple[tuple[int, int], float | None]:
+    """Project a pixel center and return first entry time into the measured corridor mask."""
+    vx, vy = velocity_px_s
+    predicted = (int(round(center[0] + vx)), int(round(center[1] + vy)))
+    height, width = mask.shape[:2]
+    for horizon in np.arange(step_s, horizon_s + step_s / 2, step_s):
+        px = int(round(center[0] + vx * horizon))
+        py = int(round(center[1] + vy * horizon))
+        if 0 <= px < width and 0 <= py < height and mask[py, px] > 0:
+            return predicted, round(float(horizon), 2)
+    return predicted, None
+
+
 @dataclass
 class FrameResult:
     frame: np.ndarray
@@ -98,6 +114,13 @@ class RailSafetyPipeline:
             detection.estimated_velocity_px_s = trajectory.velocity_px_s
             detection.estimated_approach_rate_mps = trajectory.approach_rate_mps
             detection.trajectory_status = trajectory.status
+            # Short-horizon pixel-space extrapolation from ByteTrack history.
+            # The corridor-entry time is only emitted when the projection
+            # crosses the actual per-frame track mask.
+            if trajectory.velocity_px_s is not None:
+                detection.predicted_center, _ = predict_corridor_entry(center, trajectory.velocity_px_s, mask)
+                if detection.track_status != TrackStatus.ON_TRACK:
+                    _, detection.corridor_entry_s = predict_corridor_entry(center, trajectory.velocity_px_s, mask)
             assessments.append(self.safety.assess(detection, self.train.speed_kmh))
         self.temporal.advance_missing(observed_ids)
         if assessments:
@@ -139,6 +162,14 @@ class RailSafetyPipeline:
             cv2.putText(output, details, (x1, max(42, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.46, color, 1)
             if len(detection.trajectory) > 1:
                 cv2.polylines(output, [np.array(detection.trajectory, dtype=np.int32)], False, color, 2)
+            if detection.predicted_center is not None and detection.estimated_velocity_px_s is not None:
+                prediction_color = (0, 80, 255) if detection.corridor_entry_s is not None else (255, 180, 40)
+                cv2.arrowedLine(output, ((x1 + x2) // 2, (y1 + y2) // 2), detection.predicted_center,
+                                prediction_color, 2, cv2.LINE_AA, tipLength=0.25)
+                if detection.corridor_entry_s is not None:
+                    cv2.putText(output, f"CORRIDOR ENTRY ~{detection.corridor_entry_s:.1f}s",
+                                (x1, min(output.shape[0] - 10, y2 + 22)), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.5, prediction_color, 2, cv2.LINE_AA)
         status = f"{self.train.state.value} | {self.train.speed_kmh:.1f} km/h | {result.assessment.risk.value}"
         cv2.rectangle(output, (10, 10), (min(output.shape[1] - 10, 590), 42), (20, 20, 20), -1)
         cv2.putText(output, status, (18, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 2)

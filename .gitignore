@@ -11,6 +11,8 @@ __pycache__/
 full_git_repo/video/
 yolo11n.pt
 outputs/logs/*.csv
+outputs/railsafe_incidents.sqlite3*
+outputs/incidents/
 outputs/figures/*.png
 outputs/figures/*.jpg
 data/uploads/

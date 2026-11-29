@@ -13,7 +13,7 @@ class SafetyCSVLogger:
         "track_status", "temporal_status", "lateral_position", "lateral_class", "trajectory_status",
         "estimated_velocity_px_s", "estimated_approach_rate_mps", "estimated_distance_m", "train_speed_mps",
         "train_speed_kmh", "ttc_s", "reaction_distance_m", "braking_distance_m", "stopping_distance_m",
-        "safety_margin_m", "risk", "decision", "train_state", "braking", "braking_triggered", "latency_ms",
+        "safety_margin_m", "ttc_method", "risk", "decision", "train_state", "braking", "braking_triggered", "latency_ms",
         "segmentation_ms", "detection_ms", "safety_ms",
     ]
 
@@ -58,6 +58,7 @@ class SafetyCSVLogger:
                     "train_speed_mps": round(speed_kmh / 3.6, 3),
                     "train_speed_kmh": speed_kmh,
                     "ttc_s": assessment.ttc_s,
+                    "ttc_method": assessment.ttc_method,
                     "reaction_distance_m": assessment.reaction_distance_m,
                     "braking_distance_m": assessment.braking_distance_m,
                     "stopping_distance_m": assessment.stopping_distance_m,

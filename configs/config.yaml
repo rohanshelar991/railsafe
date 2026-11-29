@@ -8,7 +8,7 @@ detection:
   confidence_threshold: 0.45
   image_size: 640
   tracker: bytetrack.yaml
-  allowed_classes: [person, bicycle, car, motorcycle, bus, truck, train]
+  allowed_classes: [person, bicycle, car, motorcycle, bus, truck, train, bird, cat, dog, horse, sheep, cow, elephant, bear, zebra, giraffe]
 track_detection:
   method: auto
   model_path: models/track.pt
@@ -37,7 +37,7 @@ temporal:
   minimum_confidence: 0.45
 distance:
   focal_length_px: 700.0
-  class_heights_m: {person: 1.70, bicycle: 1.20, motorcycle: 1.40, car: 1.50, bus: 3.20, truck: 3.50, train: 3.50}
+  class_heights_m: {person: 1.70, bicycle: 1.20, motorcycle: 1.40, car: 1.50, bus: 3.20, truck: 3.50, train: 3.50, bird: 0.30, cat: 0.30, dog: 0.55, horse: 1.60, sheep: 0.75, cow: 1.45, elephant: 2.80, bear: 1.40, zebra: 1.45, giraffe: 4.50}
   minimum_bbox_height_px: 8
 risk:
   caution_ttc_s: 8.0

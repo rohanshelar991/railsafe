@@ -10,8 +10,17 @@ class RiskEngine:
         self.config = config
 
     @staticmethod
-    def ttc(distance_m: Optional[float], speed_kmh: float) -> Optional[float]:
-        if distance_m is None or distance_m < 0 or speed_kmh <= 0:
+    def ttc(
+        distance_m: Optional[float], speed_kmh: float,
+        relative_closing_speed_mps: Optional[float] = None,
+    ) -> Optional[float]:
+        if distance_m is None or distance_m < 0:
+            return None
+        if relative_closing_speed_mps is not None:
+            if relative_closing_speed_mps <= 0:
+                return None
+            return round(distance_m / relative_closing_speed_mps, 2)
+        if speed_kmh <= 0:
             return None
         return round(distance_m / (speed_kmh / 3.6), 2)
 

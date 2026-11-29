@@ -17,7 +17,8 @@ class SafetyDecisionEngine:
         if detection is None:
             return SafetyAssessment(RiskLevel.SAFE, None, "No eligible obstacle detected")
         distance_m = detection.estimated_distance_m
-        ttc_s = self.risk.ttc(distance_m, speed_kmh)
+        ttc_method = "estimated relative approach rate" if detection.estimated_approach_rate_mps is not None else "simulated train speed fallback"
+        ttc_s = self.risk.ttc(distance_m, speed_kmh, detection.estimated_approach_rate_mps)
         metrics = TrainPhysics.stopping_metrics(
             speed_kmh=speed_kmh,
             emergency_deceleration_mps2=float(self.train_config["emergency_brake_mps2"]),
@@ -32,6 +33,7 @@ class SafetyDecisionEngine:
             "safety_margin_m": metrics.safety_margin_m,
             "distance_m": distance_m,
             "object_id": detection.track_id,
+            "ttc_method": ttc_method,
         }
         if detection.track_status == TrackStatus.OFF_TRACK:
             return SafetyAssessment(risk=RiskLevel.LOW, reason="Obstacle is outside the estimated track region", **metric_values)
