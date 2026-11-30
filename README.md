@@ -59,7 +59,6 @@ The original system assumes TensorFlow 1, CUDA 10, the TensorFlow Models reposit
 
 - Python 3.10 or newer
 - `pip` and `venv`
-- Optional: a webcam for live input
 - Optional: compatible `.mp4` files in `full_git_repo/video/` for local video runs
 
 Install into a Python 3.10+ environment (the current workspace was verified with Python 3.14):
@@ -104,9 +103,9 @@ Keyboard controls in the OpenCV runner: Up = accelerate/start, Down = service de
 
 ## Operational workflow
 
-The dashboard supports repository footage, uploaded files, and selectable webcam indices. Source changes rewind the simulation and start a fresh evidence session. Uploaded files receive server-generated names so client paths are never trusted and files do not overwrite one another. Detector confidence and playback refresh can be adjusted from the sidebar; source time steps use reported video frame rate, with a 30 FPS fallback when metadata is invalid.
+The dashboard supports repository footage and uploaded video files. Source changes rewind the simulation and start a fresh evidence session. Uploaded files receive server-generated names so client paths are never trusted and files do not overwrite one another. Detector confidence and playback refresh can be adjusted from the sidebar; source time steps use reported video frame rate, with a 30 FPS fallback when metadata is invalid.
 
-The TrackGuard dashboard also includes incident management, historical safety analytics and frame-relative detection heatmaps, a perception-linked railway digital twin, camera-index switching, optional low-light enhancement, grounded safety explanations, and date-filtered CSV/PDF reports. Incidents, per-frame detections, performance records, and incident snapshots persist locally under `outputs/`; these files are runtime evidence and are excluded from version control. The multi-camera page opens one selected webcam at a time and clearly marks other camera panels as standby until opened. Movement forecasts are short-horizon image-space projections against the current track mask, not physical or geographic localization.
+The TrackGuard dashboard also includes incident management, historical safety analytics and frame-relative detection heatmaps, a synchronized two/three-view page (original, optional enhanced, and AI detection), a perception-linked railway digital twin, optional low-light enhancement, grounded safety explanations, and date-filtered CSV/PDF reports. Two-view mode shows original and AI detection; three-view mode adds enhanced video. All visible panels reuse one selected video frame and one YOLO11n + ByteTrack result; they are software views, not separate physical cameras. Its configurable corridor polygon is a manual visual ROI and does not claim detected rails or change safety decisions. Incidents, per-frame detections, performance records, and incident snapshots persist locally under `outputs/`; these files are runtime evidence and are excluded from version control. Movement forecasts are short-horizon image-space projections against the current track mask, not physical or geographic localization.
 
 Each session writes an isolated detailed detection CSV under `outputs/logs/`. The dashboard can download that log and a compact frame-level summary, and shows each detection's class, confidence, track status, temporal confirmation, distance estimate, and trajectory. Pipeline stage timings and segmentation/detector errors are shown beside risk to distinguish a quiet scene from unavailable perception. YAML configuration is checked at load time for required sections, valid confidence/speed/braking values, and ordered TTC thresholds.
 
@@ -117,7 +116,7 @@ These changes improve repeatability and auditability for local research. Product
 | Component | Current implementation | Verification status |
 | --- | --- | --- |
 | Repository footage | All 12 upstream MP4s are checked out locally | Every file is selectable from the dashboard |
-| Input sources | Repository video, uploaded video, or webcam | Implemented |
+| Input sources | Repository video or uploaded video | Implemented |
 | Obstacle detection | Official Ultralytics YOLO11n weights | Weight loaded and inference ran on `complex_crash.mp4` |
 | Object tracking | Ultralytics ByteTrack | Persistent IDs observed on contiguous source frames |
 | Track region | Configurable geometric perspective corridor | Mask rendered for every processed frame; not a learned-model evaluation |
@@ -140,13 +139,13 @@ The `complex_crash.mp4` smoke test did not produce a confirmed critical on-track
 6. Press `Up` in the dashboard or the CLI to accelerate the virtual train. `Down` is manual service braking; `Space` is manual emergency stop; `R` resets the simulation.
 7. Automatic braking requires `CONFIRMED + ON_TRACK + CRITICAL`. No `Down` key is required. The virtual train decelerates until its speed reaches zero and its state is `STOPPED`.
 
-The video is a camera source and can continue playing after the virtual train stops. A prerecorded crash in a source video is not a physical consequence of the virtual train state.
+The prerecorded video can continue playing after the virtual train stops. A crash shown in the clip is not a physical consequence of the virtual train state.
 
 ## Models and inputs
 
 YOLO11n is selected because it provides current object detection plus ByteTrack integration while remaining practical on laptop CPU/Apple Silicon. At first run, Ultralytics obtains the official `yolo11n.pt` weight if it is not already in the working directory. When this cannot happen, model loading fails visibly and no synthetic detection is used.
 
-The original repository contains these locally checked-out videos: `complex1`–`complex7`, `complex_crash`, `complex_left`, `complex_right`, `normal_left`, and `normal_right` (MP4). The initial dashboard/CLI source is `complex_crash.mp4`, verified at 1920×1080, 30 FPS, 268 frames (8.93 seconds). The dashboard also supports uploads and webcam input.
+The original repository contains these locally checked-out videos: `complex1`–`complex7`, `complex_crash`, `complex_left`, `complex_right`, `normal_left`, and `normal_right` (MP4). The initial dashboard/CLI source is `complex_crash.mp4`, verified at 1920×1080, 30 FPS, 268 frames (8.93 seconds). The dashboard also supports video uploads.
 
 The current track region is a conservative perspective corridor marked in green. It is a transparent fallback, not a claim of learned segmentation. A U-Net or other segmentation checkpoint must be validated on comparable ground truth before it replaces this component.
 

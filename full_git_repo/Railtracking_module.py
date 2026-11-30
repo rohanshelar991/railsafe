@@ -100,7 +100,7 @@ if __name__ == '__main__':
 
     parser.add_argument('--weight', default='./railway_detection/weights.hdf5', help='Input weight path')
     parser.add_argument('--model', default='./railway_detection/model.h5', help='Input model path')
-    parser.add_argument('--test', default=0, help='Input training path')
+    parser.add_argument('--test', default='./video/complex_crash.mp4', type=str, help='Input video file path')
 
     args = parser.parse_args()
 
@@ -111,7 +111,7 @@ if __name__ == '__main__':
 
     # Rail tracking model build
     model = build_railtracking_model(MODEL_PATH, INPUT_SHAPE)
-    cam = Capture_module.VideoCamera(args.test)
+    cam = Capture_module.VideoFile(args.test)
 
     while True:
         # Frame read

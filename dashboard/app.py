@@ -77,11 +77,19 @@ def initialize() -> None:
         st.session_state.low_light_contrast = 1.25
         st.session_state.demo_brake_triggered = False
         st.session_state.demo_tree_reflection = None
+        track_cfg = config.get("track_detection", config.get("track_segmentation", {}))
+        st.session_state.multi_roi_horizon = int(float(track_cfg.get("fallback_horizon_ratio", 0.42)) * 100)
+        top_width = float(track_cfg.get("fallback_top_width_ratio", 0.10))
+        bottom_width = float(track_cfg.get("fallback_bottom_width_ratio", 0.86))
+        st.session_state.multi_roi_left_top = int(50 - top_width * 50)
+        st.session_state.multi_roi_right_top = int(50 + top_width * 50)
+        st.session_state.multi_roi_left_bottom = int(50 - bottom_width * 50)
+        st.session_state.multi_roi_right_bottom = int(50 + bottom_width * 50)
         st.session_state.incident_store = IncidentStore(ROOT / "outputs/railsafe_incidents.sqlite3")
         start_evidence_session()
 
 
-def open_capture(source: str | int) -> None:
+def open_capture(source: str) -> None:
     current = st.session_state.capture
     if current is not None:
         current.release()
@@ -349,9 +357,9 @@ def page_digital_twin(result) -> None:
             st.info("Process a frame to populate the digital twin with actual detections.")
         else:
             fig, ax = plt.subplots(figsize=(8, 5))
-            chart_background = "#101923" if ui_theme == "Dark" else "#ffffff"
-            chart_text = "#e9f0f6" if ui_theme == "Dark" else "#172536"
-            chart_grid = "#7890a3" if ui_theme == "Dark" else "#aebdca"
+            chart_background = "#101923"
+            chart_text = "#e9f0f6"
+            chart_grid = "#7890a3"
             ax.set_facecolor(chart_background)
             fig.patch.set_facecolor(chart_background)
             mask = result.mask
@@ -368,7 +376,7 @@ def page_digital_twin(result) -> None:
                 ax.fill(polygon[:, 0], polygon[:, 1], color="#159d67", alpha=.22, label="detected corridor mask")
                 ax.plot(*np.array(left_edge).T, color="#39d98a", linewidth=1)
                 ax.plot(*np.array(right_edge).T, color="#39d98a", linewidth=1)
-            ax.scatter([.5], [.97], marker="^", s=180, color="#4db6ff", label="simulated train / camera")
+            ax.scatter([.5], [.97], marker="^", s=180, color="#4db6ff", label="virtual train / video viewpoint")
             for detection in result.detections:
                 if focus_track != "All tracked objects" and detection.track_id != focus_track:
                     continue
@@ -413,34 +421,6 @@ def page_digital_twin(result) -> None:
         st.metric("Latest obstacle risk", result.assessment.risk.value if result else "N/A")
         st.metric("On-track objects", sum(d.track_status.value == "ON_TRACK" for d in result.detections) if result else "N/A")
         st.caption("The stopping position is a physics estimate from the virtual train state; obstacle distances remain monocular estimates.")
-
-
-def page_multi_camera(store: IncidentStore) -> None:
-    st.header("Multi-Camera Monitoring")
-    st.caption("Only opened, available feeds are shown as connected. Camera indexes 0–3 can be switched using the existing webcam input.")
-    active_source = st.session_state.source
-    active = st.session_state.capture is not None
-    columns = st.columns(4)
-    for index, col in enumerate(columns):
-        is_active = active and isinstance(active_source, int) and active_source == index
-        with col:
-            st.markdown(f"### Camera {index + 1}")
-            if is_active:
-                st.success("LIVE · connected")
-            else:
-                st.info("Standby · not opened")
-            if is_active and st.session_state.result is not None:
-                st.image(cv2.cvtColor(pipeline.render(st.session_state.result), cv2.COLOR_BGR2RGB), width="stretch")
-            incidents = store.list()
-            camera_events = [event for event in incidents if event["source"] == str(index)]
-            camera_detections = store.list_detections(source=str(index))
-            st.metric("Detection records", len(camera_detections))
-            st.metric("Recorded alerts", len(camera_events))
-            if st.button(f"Switch to camera {index + 1}", key=f"switch_cam_{index}"):
-                open_capture(index)
-                st.rerun()
-    if active and not isinstance(active_source, int):
-        st.info(f"Current active source is {Path(str(active_source)).name if isinstance(active_source, str) else active_source}. Webcam panels remain in standby; footage is not duplicated as extra cameras.")
 
 
 def page_assistant(result) -> None:
@@ -513,7 +493,7 @@ def page_reports(store: IncidentStore) -> None:
     a, b, c = st.columns(3)
     a.metric("YOLO11n", "READY" if pipeline.detector.available else "NOT LOADED")
     b.metric("ByteTrack", "ACTIVE" if pipeline.detector.available else "STANDBY")
-    c.metric("Camera", "CONNECTED" if st.session_state.capture is not None else "STANDBY")
+    c.metric("Video source", "OPEN" if st.session_state.capture is not None else "STANDBY")
     st.caption("Persistent records are stored in outputs/railsafe_incidents.sqlite3; snapshots are stored under outputs/incidents/.")
 
 
@@ -561,6 +541,14 @@ def incident_pdf_report(incidents: list[dict], detections: list[dict], performan
 
 
 initialize()
+# Release any device capture left active from an earlier app version.
+if isinstance(st.session_state.get("source"), int):
+    stale_capture = st.session_state.get("capture")
+    if stale_capture is not None:
+        stale_capture.release()
+    st.session_state.capture = None
+    st.session_state.source = None
+    st.session_state.autoplay = False
 st.session_state.setdefault("history", [])
 st.session_state.setdefault("incidents", [])
 st.session_state.setdefault("snapshots", [])
@@ -576,7 +564,23 @@ st.session_state.setdefault("low_light_contrast", 1.25)
 st.session_state.setdefault("demo_clip", False)
 st.session_state.setdefault("demo_brake_triggered", False)
 st.session_state.setdefault("demo_tree_reflection", None)
-st.session_state.setdefault("ui_theme", "Dark")
+_track_cfg = st.session_state.config.get("track_detection", st.session_state.config.get("track_segmentation", {}))
+_top_width = float(_track_cfg.get("fallback_top_width_ratio", 0.10))
+_bottom_width = float(_track_cfg.get("fallback_bottom_width_ratio", 0.86))
+st.session_state.setdefault("multi_view_speed", 1.0)
+st.session_state.setdefault("live_view_mode", "3 screens")
+st.session_state.setdefault("multi_view_enhanced", True)
+st.session_state.setdefault("multi_view_brightness", 0)
+st.session_state.setdefault("multi_view_contrast", 1.25)
+st.session_state.setdefault("multi_view_detection_overlay", True)
+st.session_state.setdefault("multi_view_boundaries", True)
+st.session_state.setdefault("multi_view_trajectories", True)
+st.session_state.setdefault("multi_view_danger_zone", True)
+st.session_state.setdefault("multi_roi_horizon", int(float(_track_cfg.get("fallback_horizon_ratio", 0.42)) * 100))
+st.session_state.setdefault("multi_roi_left_top", int(50 - _top_width * 50))
+st.session_state.setdefault("multi_roi_right_top", int(50 + _top_width * 50))
+st.session_state.setdefault("multi_roi_left_bottom", int(50 - _bottom_width * 50))
+st.session_state.setdefault("multi_roi_right_bottom", int(50 + _bottom_width * 50))
 # Rebind on each full Streamlit rerun. The store is a lightweight path wrapper;
 # its constructor validates/recreates schema after file replacement or upgrades.
 st.session_state.incident_store = IncidentStore(ROOT / "outputs/railsafe_incidents.sqlite3")
@@ -585,8 +589,7 @@ config = st.session_state.config
 
 with st.sidebar:
     st.markdown("**Appearance**")
-    st.radio("Theme", ["Dark", "Light"], horizontal=True, label_visibility="collapsed", key="ui_theme")
-ui_theme = st.session_state.ui_theme
+    st.caption("Dark control-room theme")
 
 dark_css = """
 <style>
@@ -622,59 +625,19 @@ button[kind="primary"] { background:#1685d5; border-color:#1685d5; }
 @media(max-width:800px) { h1 { font-size:1.6rem!important; } .statusbar { gap:6px; } }
 </style>
 """
-light_css = """
-<style>
-:root { color-scheme: light; --bg:#f3f6fa; --panel:#ffffff; --line:#d7e0e9; --muted:#5b6b7d; --text:#172536; --background-color:#f3f6fa; --secondary-background-color:#ffffff; --text-color:#172536; }
-.stApp, [data-testid="stAppViewContainer"] { background:#f3f6fa!important; color:#172536!important; font-family:'Manrope',sans-serif; }
-[data-testid="stMain"],[data-testid="stHeader"] { background:#f3f6fa!important; }
-[data-testid="stToolbar"] { background:transparent!important; }
-[data-testid="stSidebar"] { background:#ffffff!important; border-right:1px solid #d7e0e9!important; }
-[data-testid="stSidebar"] * { color:#26384a; }
-.stApp h1,.stApp h2,.stApp h3,.stApp h4 { color:#142235!important; }
-.stApp p,.stApp li,.stApp label,.stApp [data-testid="stCaptionContainer"] { color:#46596d; }
-[data-testid="stWidgetLabel"],[data-testid="stWidgetLabel"] p,[data-testid="stRadio"] label,
-[data-testid="stCheckbox"] label,[data-testid="stToggle"] label { color:#43556a!important; }
-[data-testid="stMetric"] { background:#ffffff!important; border:1px solid #d9e2eb!important; box-shadow:0 2px 8px #1422350a; }
-[data-testid="stMetricLabel"] { color:#526477!important; }
-[data-testid="stMetricValue"], [data-testid="stMetricValue"] > div { color:#172536!important; font-size:clamp(1.15rem, 1.8vw, 1.85rem)!important; line-height:1.18!important; white-space:normal!important; overflow-wrap:anywhere; }
-.status-chip { background:#ffffff!important; border-color:#d7e0e9!important; color:#536477!important; box-shadow:0 2px 6px #14223508; }
-.status-chip b { color:#24364a!important; }
-.status-chip.ok .dot { background:#15965b; box-shadow:0 0 8px #15965b55; }
-.status-chip.warn .dot { background:#c78b00; } .status-chip.alert .dot { background:#d83d4e; box-shadow:0 0 8px #d83d4e55; }
-.eyebrow { color:#146aa6!important; }
-[data-testid="stDataFrame"] { border:1px solid #d7e0e9!important; border-radius:10px; }
-[data-testid="stTextInput"] input,[data-testid="stNumberInput"] input,[data-testid="stSelectbox"] [data-baseweb="select"] > div { background:#ffffff!important; color:#172536!important; }
-[data-testid="stTextInput"] input,[data-testid="stNumberInput"] input { border-color:#bdcbd8!important; }
-/* BaseWeb renders select menus in a portal outside the widget/sidebar. Style
-   every menu layer explicitly so the app's dark palette cannot leak through. */
-body [data-baseweb="popover"],body [data-baseweb="popover"] > div,
-body [data-baseweb="menu"],body [data-baseweb="menu"] ul,
-body [role="listbox"] { background:#ffffff!important; color:#172536!important; color-scheme:light!important; }
-body [data-baseweb="menu"] *,body [role="listbox"] * { color:#172536!important; }
-body [data-baseweb="menu"] [role="option"],body [role="listbox"] [role="option"] { background:#ffffff!important; color:#172536!important; }
-body [data-baseweb="menu"] [role="option"]:hover,body [role="listbox"] [role="option"]:hover,
-body [data-baseweb="menu"] [role="option"][aria-selected="true"],body [role="listbox"] [role="option"][aria-selected="true"] { background:#e8eff6!important; color:#172536!important; }
-[data-testid="stSelectbox"] [data-baseweb="select"] > div { background:#ffffff!important; color:#172536!important; }
-[data-testid="stSelectbox"] [data-baseweb="select"] svg { fill:#43556a!important; }
-.stButton button,[data-testid="stDownloadButton"] button { background:#ffffff; color:#24364a; border-color:#cbd7e2; }
-button[kind="primary"] { background:#1685d5!important; color:#ffffff!important; border-color:#1685d5!important; }
-div[data-testid="stTabs"] button { color:#33485d; }
-hr { border-color:#d7e0e9!important; }
-</style>
-"""
-st.markdown(dark_css + (light_css if ui_theme == "Light" else ""), unsafe_allow_html=True)
+st.markdown(dark_css, unsafe_allow_html=True)
 
 st.markdown('<div class="eyebrow">AAVISHKAR · TRACKGUARD CONTROL SYSTEM</div>', unsafe_allow_html=True)
 st.title("Railway Safety Monitoring")
 st.caption("AI-assisted track surveillance · YOLO11n + ByteTrack · Virtual train response")
 
-camera_ok = st.session_state.capture is not None
+source_open = st.session_state.capture is not None
 
 with st.sidebar:
     st.markdown('<div class="eyebrow">SOURCE & CONTROLS</div>', unsafe_allow_html=True)
     repository_videos = discover_videos(config)
-    source_kind = st.radio("Input source", ["Repository video", "Upload", "Webcam"], horizontal=True)
-    selected_path: str | int | None = None
+    source_kind = st.radio("Input source", ["Repository video", "Upload"], horizontal=True)
+    selected_path: str | None = None
     if source_kind == "Repository video":
         if repository_videos:
             default_video = next((i for i, path in enumerate(repository_videos) if path.name.lower() == "complex_crash.mp4"), 0)
@@ -689,15 +652,13 @@ with st.sidebar:
             target = upload_dir / f"{uuid.uuid4().hex[:10]}_{Path(upload.name).name}"
             target.write_bytes(upload.getbuffer())
             selected_path = str(target)
-    else:
-        selected_path = int(st.number_input("Camera index", min_value=0, max_value=16, value=0, step=1))
     if st.button("Open source", width="stretch", disabled=selected_path is None):
         open_capture(selected_path)
-        camera_ok = st.session_state.capture is not None
+        source_open = st.session_state.capture is not None
     c1, c2 = st.columns(2)
-    if c1.button("Pause" if st.session_state.autoplay else "Resume", width="stretch", disabled=not camera_ok):
+    if c1.button("Pause" if st.session_state.autoplay else "Resume", width="stretch", disabled=not source_open):
         st.session_state.autoplay = not st.session_state.autoplay
-    if c2.button("Replay", width="stretch", disabled=not camera_ok or not isinstance(st.session_state.source, str)):
+    if c2.button("Replay", width="stretch", disabled=not source_open or not isinstance(st.session_state.source, str)):
         open_capture(st.session_state.source)
     c1, c2 = st.columns(2)
     if c1.button("Reset simulation", width="stretch"):
@@ -712,26 +673,26 @@ with st.sidebar:
         st.session_state.snapshots = []
         start_evidence_session()
         st.session_state.playback_stopped_by_braking = False
-    if c2.button("Close source", width="stretch", disabled=not camera_ok):
+    if c2.button("Close source", width="stretch", disabled=not source_open):
         st.session_state.capture.release()
         st.session_state.capture = None
         st.session_state.source = None
         st.session_state.autoplay = False
         st.session_state.demo_clip = False
         st.session_state.demo_tree_reflection = None
-        camera_ok = False
+        source_open = False
     st.divider()
     if st.button("Load YOLO11n + ByteTrack", width="stretch"):
         st.session_state.model_loaded = pipeline.load_models()
-        if st.session_state.model_loaded and camera_ok:
+        if st.session_state.model_loaded and source_open:
             st.session_state.autoplay = True
     if pipeline.detector.error:
         st.error(pipeline.detector.error)
     st.markdown("**Simulation controls**")
     c1, c2 = st.columns(2)
-    if c1.button("Release brake" if st.session_state.get("service_braking", False) else "Service brake", width="stretch", disabled=not camera_ok):
+    if c1.button("Release brake" if st.session_state.get("service_braking", False) else "Service brake", width="stretch", disabled=not source_open):
         st.session_state.service_braking = not st.session_state.service_braking
-    if c2.button("Emergency stop", width="stretch", disabled=not camera_ok):
+    if c2.button("Emergency stop", width="stretch", disabled=not source_open):
         st.session_state.service_braking = False
         pipeline.train.emergency_stop()
         event = {
@@ -927,9 +888,188 @@ def advance_frame() -> None:
         st.session_state.autoplay = False
 
 
+def manual_corridor_polygon(frame: np.ndarray) -> np.ndarray:
+    """Build the configured display-only corridor polygon in source-frame pixels."""
+    height, width = frame.shape[:2]
+    top_y = int(height * float(st.session_state.multi_roi_horizon) / 100)
+    left_top = int(width * float(st.session_state.multi_roi_left_top) / 100)
+    right_top = int(width * float(st.session_state.multi_roi_right_top) / 100)
+    left_bottom = int(width * float(st.session_state.multi_roi_left_bottom) / 100)
+    right_bottom = int(width * float(st.session_state.multi_roi_right_bottom) / 100)
+    return np.array([
+        [left_top, top_y], [right_top, top_y],
+        [right_bottom, height - 1], [left_bottom, height - 1],
+    ], dtype=np.int32)
+
+
+def render_multi_view_ai(
+    result, corridor: np.ndarray, *, show_detections: bool, show_boundaries: bool,
+    show_trajectories: bool, show_danger: bool,
+) -> tuple[np.ndarray, int, int]:
+    """Draw UI overlays on an existing pipeline result; never runs another inference."""
+    output = result.frame.copy()
+    in_zone_count = 0
+    crossing_count = 0
+    if show_danger:
+        layer = output.copy()
+        cv2.fillPoly(layer, [corridor], (0, 0, 230))
+        output = cv2.addWeighted(layer, 0.12, output, 0.88, 0)
+        cv2.polylines(output, [corridor], True, (0, 0, 255), 2, cv2.LINE_AA)
+    if show_boundaries:
+        cv2.polylines(output, [corridor], True, (0, 230, 80), 3, cv2.LINE_AA)
+        top_left, top_right, bottom_right, bottom_left = corridor
+        cv2.line(output, tuple(top_left), tuple(bottom_left), (0, 230, 80), 3, cv2.LINE_AA)
+        cv2.line(output, tuple(top_right), tuple(bottom_right), (0, 230, 80), 3, cv2.LINE_AA)
+        cv2.putText(output, "MANUAL ROI BOUNDARIES", (18, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.65, (0, 230, 80), 2, cv2.LINE_AA)
+    for detection in result.detections:
+        x1, y1, x2, y2 = detection.bbox
+        footpoint = ((x1 + x2) // 2, y2)
+        in_zone = cv2.pointPolygonTest(corridor, footpoint, False) >= 0
+        in_zone_count += int(in_zone)
+        color = (0, 0, 255) if in_zone else (0, 180, 255)
+        if show_detections:
+            cv2.rectangle(output, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
+            track_id = f"ID {detection.track_id}" if detection.track_id is not None else "ID unavailable"
+            label = f"{detection.label.title()} · {detection.confidence:.0%} · {track_id}"
+            cv2.putText(output, label, (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.56, color, 2, cv2.LINE_AA)
+        if in_zone and show_detections:
+            cv2.putText(output, "IN MANUAL DANGER ZONE", (x1, min(output.shape[0] - 12, y2 + 22)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 255), 2, cv2.LINE_AA)
+        if show_trajectories and len(detection.trajectory) > 1:
+            points = np.asarray(detection.trajectory, dtype=np.int32).reshape((-1, 1, 2))
+            cv2.polylines(output, [points], False, (255, 190, 30), 2, cv2.LINE_AA)
+            previous, current = tuple(detection.trajectory[-2]), tuple(detection.trajectory[-1])
+            cv2.arrowedLine(output, previous, current, (255, 190, 30), 2, cv2.LINE_AA, tipLength=0.35)
+            was_inside = cv2.pointPolygonTest(corridor, previous, False) >= 0
+            crossing_count += int(was_inside != in_zone)
+    return output, in_zone_count, crossing_count
+
+
+def page_multi_view() -> None:
+    st.header("Multi-View AI Monitoring")
+    st.caption("Selectable synchronized software views of the same selected video frame, not separate physical cameras.")
+    source_open = st.session_state.capture is not None and isinstance(st.session_state.source, str)
+    play_col, reset_col, speed_col = st.columns([1, 1, 1.25])
+    if play_col.button("Pause All" if st.session_state.autoplay else "Play All", disabled=not source_open, width="stretch"):
+        st.session_state.autoplay = not st.session_state.autoplay
+    if reset_col.button("Reset All", disabled=not source_open, width="stretch"):
+        open_capture(st.session_state.source)
+    view_mode = st.segmented_control(
+        "Screen layout", ["Single", "2 screens", "3 screens"],
+        default="3 screens", key="live_view_mode", label_visibility="collapsed",
+        width="stretch",
+    ) or "3 screens"
+    speed_col.select_slider("Playback speed", options=[0.5, 1.0, 1.5, 2.0], key="multi_view_speed",
+                            format_func=lambda value: f"{value:g}×")
+    st.caption({
+        "Single": "Single screen: AI Detection.",
+        "2 screens": "Two screens: Original + AI Detection.",
+        "3 screens": "Three screens: Original + Enhanced + AI Detection.",
+    }[view_mode])
+
+    with st.expander("View and corridor controls", expanded=False):
+        control_cols = st.columns(5)
+        control_cols[0].toggle("Enhanced view", key="multi_view_enhanced")
+        control_cols[1].toggle("Detection overlay", key="multi_view_detection_overlay")
+        control_cols[2].toggle("Track boundaries", key="multi_view_boundaries")
+        control_cols[3].toggle("Trajectory lines", key="multi_view_trajectories")
+        control_cols[4].toggle("Danger zone", key="multi_view_danger_zone")
+        brightness_col, contrast_col = st.columns(2)
+        brightness_col.slider("Enhanced-view brightness", -60, 100, key="multi_view_brightness", step=5)
+        contrast_col.slider("Enhanced-view contrast", 0.7, 2.2, key="multi_view_contrast", step=0.1)
+        st.markdown("**Manual corridor / danger-zone polygon**")
+        roi_cols = st.columns(5)
+        roi_cols[0].slider("Horizon (%)", 10, 85, key="multi_roi_horizon")
+        roi_cols[1].slider("Left at horizon (%)", 0, 95, key="multi_roi_left_top")
+        roi_cols[2].slider("Right at horizon (%)", 5, 100, key="multi_roi_right_top")
+        roi_cols[3].slider("Left at bottom (%)", 0, 95, key="multi_roi_left_bottom")
+        roi_cols[4].slider("Right at bottom (%)", 5, 100, key="multi_roi_right_bottom")
+        st.caption("The polygon is a manually configurable visual ROI. It does not claim detected rails and does not change pipeline risk or braking decisions.")
+        st.caption("Click a panel image to open Streamlit's expanded image view.")
+
+    if st.session_state.multi_roi_left_top >= st.session_state.multi_roi_right_top or st.session_state.multi_roi_left_bottom >= st.session_state.multi_roi_right_bottom:
+        st.error("For a valid corridor, set each left boundary value below its matching right boundary value.")
+
+    speed = float(st.session_state.multi_view_speed)
+    interval = max(0.04, float(st.session_state.get("playback_interval", 0.15)) / max(0.5, speed))
+
+    @st.fragment(run_every=interval)
+    def synchronized_views() -> None:
+        if st.session_state.autoplay:
+            advance_frame()
+        result = st.session_state.get("result") if source_open else None
+        frame = result.frame if result is not None else None
+        if frame is None:
+            panel_indexes = [2] if view_mode == "Single" else [0, 2] if view_mode == "2 screens" else [0, 1, 2]
+            panel_cols = st.columns(len(panel_indexes), gap="medium")
+            titles = ["CAMERA 01 · ORIGINAL", "CAMERA 02 · ENHANCED", "CAMERA 03 · AI DETECTION"]
+            for column, index in zip(panel_cols, panel_indexes):
+                with column:
+                    with st.container(border=True):
+                        st.markdown(f"### {titles[index]}")
+                        st.info("Open a video and process a frame to show this synchronized view.")
+            return
+
+        roi_valid = (st.session_state.multi_roi_left_top < st.session_state.multi_roi_right_top
+                     and st.session_state.multi_roi_left_bottom < st.session_state.multi_roi_right_bottom)
+        displayed_frame_id = int(st.session_state.frame_id)
+        displayed_timestamp = float(pipeline.elapsed_s)
+        corridor = manual_corridor_polygon(frame) if roi_valid else np.empty((0, 2), dtype=np.int32)
+        if st.session_state.multi_view_enhanced:
+            enhanced, _ = enhance_low_light(frame, st.session_state.multi_view_brightness,
+                                            st.session_state.multi_view_contrast)
+        else:
+            enhanced = frame
+        if roi_valid:
+            ai_view, in_zone_count, crossing_count = render_multi_view_ai(
+                result, corridor,
+                show_detections=st.session_state.multi_view_detection_overlay,
+                show_boundaries=st.session_state.multi_view_boundaries,
+                show_trajectories=st.session_state.multi_view_trajectories,
+                show_danger=st.session_state.multi_view_danger_zone,
+            )
+        else:
+            ai_view, in_zone_count, crossing_count = result.frame.copy(), 0, 0
+        inference_fps = (min(1000.0 / result.latency_ms, float(st.session_state.source_fps))
+                         if pipeline.detector.available and result.latency_ms > 0 else None)
+        source_name = Path(str(st.session_state.source)).name if st.session_state.source else "No video source"
+        video_fps = float(st.session_state.get("source_fps") or 0)
+        panel_images = [frame, enhanced, ai_view]
+        panel_titles = ["CAMERA 01 · ORIGINAL", "CAMERA 02 · ENHANCED", "CAMERA 03 · AI DETECTION"]
+        panel_status = ["SOURCE OPEN" if source_open else "STANDBY",
+                        "ENHANCEMENT ON" if st.session_state.multi_view_enhanced else "ORIGINAL PASSTHROUGH",
+                        "YOLO11n READY" if pipeline.detector.available else "MODEL NOT LOADED"]
+        panel_indexes = [2] if view_mode == "Single" else [0, 2] if view_mode == "2 screens" else [0, 1, 2]
+        panel_cols = st.columns(len(panel_indexes), gap="medium")
+        for column, index in zip(panel_cols, panel_indexes):
+            title, image, status = panel_titles[index], panel_images[index], panel_status[index]
+            with column:
+                with st.container(border=True):
+                    st.markdown(f"### {title}")
+                    if index == 2 and not pipeline.detector.available:
+                        st.warning(status)
+                    elif index == 2 and result.detections:
+                        st.success(status)
+                    else:
+                        st.info(status)
+                    st.image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), width="stretch")
+                    fps_label = f"{inference_fps:.1f}" if index == 2 and inference_fps is not None else f"{video_fps:.1f}" if index < 2 and video_fps > 0 else "N/A"
+                    st.caption(f"{source_name} · frame {displayed_frame_id} · {displayed_timestamp:.2f}s · FPS {fps_label}")
+                    if index == 2:
+                        if pipeline.detector.available:
+                            st.caption(f"{len(result.detections)} detections · {in_zone_count} inside manual ROI · {crossing_count} tracked boundary crossings")
+                        else:
+                            st.caption("Detection values unavailable until YOLO11n is loaded.")
+        st.caption(f"One playback controller and one inference result feed all visible panels. Enhanced preview is view-only. Current pipeline corridor: {result.segmentation_method}; the displayed polygon is manual and does not alter safety decisions.")
+
+    synchronized_views()
+
+
 @st.fragment(run_every=st.session_state.get("playback_interval", 0.15))
 def playback() -> None:
-    camera_ok = st.session_state.capture is not None
+    source_open = st.session_state.capture is not None
     if st.session_state.autoplay:
         advance_frame()
     result = st.session_state.get("result")
@@ -941,27 +1081,59 @@ def playback() -> None:
     alert_tone = "alert" if alert_risk in {"HIGH", "CRITICAL", "DEMO BRAKING", "DEMO TRAIN STOPPED", "EMERGENCY BRAKING"} else "warn" if alert_risk in {"WARNING", "CAUTION"} else "ok"
     st.markdown('<div class="statusbar">', unsafe_allow_html=True)
     badge("SYSTEM", "ONLINE", "ok")
-    badge("FRONT CAMERA", "CONNECTED" if st.session_state.capture is not None else "STANDBY", "ok" if st.session_state.capture is not None else "warn")
+    badge("VIDEO SOURCE", "OPEN" if st.session_state.capture is not None else "STANDBY", "ok" if st.session_state.capture is not None else "warn")
     badge("AI MODEL", "YOLO11n READY" if pipeline.detector.available else "NOT LOADED", "ok" if pipeline.detector.available else "warn")
     badge("ALERT", alert_risk, alert_tone)
     st.markdown('</div>', unsafe_allow_html=True)
     left, right = st.columns([1.8, 1])
     with left:
-        st.markdown('<div class="panel-title">📹 Front Camera <span class="eyebrow">LIVE FEED</span></div>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-title">📹 Video Feed <span class="eyebrow">LIVE PLAYBACK</span></div>', unsafe_allow_html=True)
+        view_mode = st.segmented_control(
+            "Screen layout", ["Single", "2 screens", "3 screens"],
+            default="3 screens", key="live_view_mode", label_visibility="collapsed",
+            width="stretch",
+        )
+        view_mode = view_mode or "3 screens"
+        lower_view_count = {"Single": 0, "2 screens": 1, "3 screens": 2}[view_mode]
+        st.caption({
+            "Single": "One large AI detection view.",
+            "2 screens": "Large AI detection view with the original video below.",
+            "3 screens": "Large AI detection view with original and enhanced video below.",
+        }[view_mode])
         if result is not None:
-            rendered = pipeline.render(result)
-            if st.session_state.get("demo_clip"):
-                rendered = render_demo_reflection(rendered, st.session_state.get("demo_tree_reflection"),
-                                                  st.session_state.get("demo_brake_triggered", False))
-            st.image(cv2.cvtColor(rendered, cv2.COLOR_BGR2RGB), width="stretch")
             caption = f"Frame {st.session_state.frame_id} · source time {pipeline.elapsed_s:.2f} s · green region = monitored corridor"
             if st.session_state.get("demo_clip"):
                 caption += " · green ray is a clip-specific demo cue, not a YOLO detection"
+
+            raw_view = result.frame.copy()
+            enhanced_view, _ = enhance_low_light(
+                raw_view,
+                st.session_state.low_light_brightness,
+                st.session_state.low_light_contrast,
+            )
+            ai_view = pipeline.render(result)
+            if st.session_state.get("demo_clip"):
+                ai_view = render_demo_reflection(
+                    ai_view, st.session_state.get("demo_tree_reflection"),
+                    st.session_state.get("demo_brake_triggered", False),
+                )
+            with st.container(border=True):
+                st.markdown("### CAMERA 03 · AI DETECTION — PRIMARY VIEW")
+                st.image(cv2.cvtColor(ai_view, cv2.COLOR_BGR2RGB), width="stretch")
+                st.caption("YOLO11n + ByteTrack overlay · same live inference")
+            lower_views = [
+                ("CAMERA 01 · ORIGINAL", raw_view, "Raw video · no AI overlays"),
+                ("CAMERA 02 · ENHANCED", enhanced_view, "Brightness and contrast adjusted · same frame"),
+            ][:lower_view_count]
+            if lower_views:
+                view_columns = st.columns(len(lower_views), gap="medium")
+                for view_column, (title, image, description) in zip(view_columns, lower_views):
+                    with view_column:
+                        with st.container(border=True):
+                            st.markdown(f"#### {title}")
+                            st.image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), width="stretch")
+                            st.caption(description)
             st.caption(caption)
-            if st.session_state.get("enhanced_preview") is not None:
-                original_col, enhanced_col = st.columns(2)
-                original_col.image(cv2.cvtColor(result.frame, cv2.COLOR_BGR2RGB), caption="Original input", width="stretch")
-                enhanced_col.image(cv2.cvtColor(st.session_state.enhanced_preview, cv2.COLOR_BGR2RGB), caption="Enhanced input used for AI", width="stretch")
             if result.detections:
                 st.dataframe(pd.DataFrame([{
                     "Track ID": d.track_id if d.track_id is not None else "—", "Object": d.label,
@@ -973,7 +1145,16 @@ def playback() -> None:
             else:
                 st.info("No objects passed YOLO's confidence and class filters in this frame. The separate green reflection demo cue may still trigger virtual braking on complex_crash.mp4.")
         else:
-            st.info("Select a video or camera, load YOLO11n, then resume playback or process a frame.")
+            with st.container(border=True):
+                st.markdown("### CAMERA 03 · AI DETECTION — PRIMARY VIEW")
+                st.info("Select a video, load YOLO11n, then resume playback or process a frame.")
+            if lower_view_count:
+                lower_titles = ["CAMERA 01 · ORIGINAL", "CAMERA 02 · ENHANCED"][:lower_view_count]
+                for view_column, title in zip(st.columns(len(lower_titles), gap="medium"), lower_titles):
+                    with view_column:
+                        with st.container(border=True):
+                            st.markdown(f"#### {title}")
+                            st.info("The selected video frame will appear here after processing.")
         if result is not None and st.session_state.alert_sound_enabled and st.session_state.get("audio_alert_pending", False):
             st.caption("New alert sound · playback is user controlled by the browser.")
             st.audio(make_alert_tone(), format="audio/wav")
@@ -1019,13 +1200,13 @@ def playback() -> None:
             pipeline_fps = (min(1000 / result.latency_ms, float(st.session_state.source_fps))
                             if pipeline.detector.available and result.latency_ms > 0 and st.session_state.get("source_fps") else None)
             c1.metric("Pipeline", f"{pipeline_fps:.1f} FPS" if pipeline_fps is not None else "N/A")
-            c2.metric("Camera", "CONNECTED" if camera_ok else "DISCONNECTED")
+            c2.metric("Video source", "OPEN" if source_open else "CLOSED")
             st.caption(f"Track region: {result.segmentation_method} · total latency {result.latency_ms:.1f} ms")
             if pipeline.detector.error:
                 st.warning(pipeline.detector.error)
     if st.session_state.get("playback_stopped_by_braking"):
         st.warning("The virtual train has stopped under emergency braking. Video playback is paused.")
-    if st.button("Process next frame", type="primary", width="stretch", disabled=not camera_ok):
+    if st.button("Process next frame", type="primary", width="stretch", disabled=not source_open):
         st.session_state.autoplay = False
         advance_frame()
     if st.session_state.history:
@@ -1075,8 +1256,8 @@ def playback() -> None:
 
 navigation = st.radio(
     "Navigation",
-    ["Live Monitoring", "Incident Management", "Safety Analytics", "Railway Digital Twin",
-     "Multi-Camera Monitoring", "AI Safety Assistant", "Reports & Diagnostics"],
+    ["Live Monitoring", "Incident Management", "Safety Analytics", "Multi-View Monitoring", "Railway Digital Twin",
+     "AI Safety Assistant", "Reports & Diagnostics"],
     horizontal=True, label_visibility="collapsed", key="main_navigation",
 )
 if navigation != "Live Monitoring":
@@ -1089,7 +1270,7 @@ if navigation != "Live Monitoring":
     tone = "alert" if current_risk in {"HIGH", "CRITICAL", "DEMO BRAKING", "DEMO TRAIN STOPPED", "EMERGENCY BRAKING"} else "warn" if current_risk in {"WARNING", "CAUTION"} else "ok"
     st.markdown('<div class="statusbar">', unsafe_allow_html=True)
     badge("SYSTEM", "ONLINE", "ok")
-    badge("FRONT CAMERA", "CONNECTED" if st.session_state.capture is not None else "STANDBY", "ok" if st.session_state.capture is not None else "warn")
+    badge("VIDEO SOURCE", "OPEN" if st.session_state.capture is not None else "STANDBY", "ok" if st.session_state.capture is not None else "warn")
     badge("AI MODEL", "YOLO11n READY" if pipeline.detector.available else "NOT LOADED", "ok" if pipeline.detector.available else "warn")
     badge("ALERT", current_risk, tone)
     st.markdown('</div>', unsafe_allow_html=True)
@@ -1101,10 +1282,10 @@ elif navigation == "Incident Management":
     page_incidents(store)
 elif navigation == "Safety Analytics":
     page_analytics(store)
+elif navigation == "Multi-View Monitoring":
+    page_multi_view()
 elif navigation == "Railway Digital Twin":
     page_digital_twin(st.session_state.get("result"))
-elif navigation == "Multi-Camera Monitoring":
-    page_multi_camera(store)
 elif navigation == "AI Safety Assistant":
     page_assistant(st.session_state.get("result"))
 else:

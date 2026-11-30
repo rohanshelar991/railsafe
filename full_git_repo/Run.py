@@ -29,7 +29,7 @@ parser.add_argument('--model', default='./railway_detection/model.h5', help='Inp
 parser.add_argument('--ckpt', default='./inference_graph/frozen_inference_graph.pb',  help='Input ckpt path')
 parser.add_argument('--labels', default='./training/labelmap.pbtxt',  help='Input inference_graph path')
 parser.add_argument('--train', default='./training', help='Input training path')
-parser.add_argument('--test', default=0, help='Input training path')
+parser.add_argument('--test', default='./video/complex_crash.mp4', type=str, help='Input video file path')
 
 args = parser.parse_args()
 
@@ -53,7 +53,7 @@ if args.railway is not True:
         ObstacleDetection_module.load_lables(PATH_TO_LABELS, PATH_TO_CKPT, NUM_CLASSES)
 
 frame_count = 0
-cam = Capture_module.VideoCamera(args.test)
+cam = Capture_module.VideoFile(args.test)
 while True:
     # Frame read
     frame = cam.get_frame()
