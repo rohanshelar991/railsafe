@@ -62,6 +62,7 @@ class TrainSimulator:
 
     def decelerate(self, dt_s: float = 1.0, emergency: bool = False) -> None:
         rate = float(self.config["emergency_brake_mps2"] if emergency else self.config["service_brake_mps2"])
+        dt_s = max(0.0, float(dt_s))
         self.speed_kmh = max(0.0, self.speed_kmh - rate * dt_s * 3.6)
         self.acceleration_mps2 = -rate
         self.state = (TrainState.EMERGENCY_BRAKING if emergency else TrainState.SERVICE_BRAKING) if self.speed_kmh > 0 else TrainState.STOPPED

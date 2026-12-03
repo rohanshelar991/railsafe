@@ -71,6 +71,15 @@ def test_auto_track_detection_falls_back_without_reference_checkpoint() -> None:
     assert segmenter.name == "geometric_corridor"
 
 
+def test_pipeline_accepts_current_track_config_without_legacy_key() -> None:
+    from enhanced.pipeline import RailSafetyPipeline
+
+    cfg = config()
+    cfg.pop("track_segmentation")
+    pipeline = RailSafetyPipeline(cfg)
+    assert pipeline.segmenter.name == "geometric_corridor"
+
+
 def test_temporal_confirmation_requires_consecutive_track_evidence() -> None:
     temporal = TemporalConfirmation({"confirmation_frames": 3, "lost_track_frames": 2, "minimum_confidence": 0.4})
     assert temporal.update(7, True, 0.9) == TemporalStatus.CANDIDATE
@@ -122,6 +131,13 @@ def test_critical_risk_brakes_to_stop_over_time() -> None:
         train.update(RiskLevel.CRITICAL, 1.0)
     assert train.speed_kmh == 0
     assert train.state == TrainState.STOPPED
+
+
+def test_negative_deceleration_interval_does_not_increase_speed() -> None:
+    train = TrainSimulator(config()["train"])
+    train.speed_kmh = 10.0
+    train.decelerate(-1.0)
+    assert train.speed_kmh == 10.0
 
 
 def test_reset_restores_a_non_braking_state() -> None:

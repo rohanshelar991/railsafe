@@ -52,7 +52,12 @@ class FrameResult:
 class RailSafetyPipeline:
     def __init__(self, config: dict) -> None:
         self.config = config
-        self.segmenter = build_track_segmenter(config.get("track_detection", config["track_segmentation"]))
+        # Avoid evaluating the compatibility fallback eagerly: callers may
+        # provide the current key without the older track_segmentation key.
+        track_config = config.get("track_detection")
+        if track_config is None:
+            track_config = config["track_segmentation"]
+        self.segmenter = build_track_segmenter(track_config)
         self.detector = YOLODetector(config["detection"])
         self.distance = MonocularDistanceEstimator(config["distance"])
         self.temporal = TemporalConfirmation(config["temporal"])
